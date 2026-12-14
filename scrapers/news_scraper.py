@@ -17,6 +17,7 @@ if hasattr(sys.stderr, "reconfigure"):
 
 # FIXED: Correct import name is TICKER_ALIASES.
 from config import DATA_DIR, TICKER_ALIASES
+from pipeline_io import previous, read_checked, write_csv
 
 
 NEWS_RSS_URL = "https://news.google.com/rss/search"
@@ -71,6 +72,15 @@ def scrape_news(tickers=None, hours=168):
     hours = max(1, min(int(hours), 168))
     days = max(1, (hours + 23) // 24)
 
+    archive = previous(DATA_DIR / "news_raw.csv")
+    try:
+        archive.stat()
+    except FileNotFoundError:
+        if archive.with_name("news_scored.csv").exists():
+            raise RuntimeError("Raw archive missing alongside scored history. Restore it before collecting.")
+        old_df = pd.DataFrame(columns=COLUMNS)
+    else:
+        old_df = read_checked(archive)
     new_rows = []
 
     session = requests.Session()
@@ -155,9 +165,7 @@ def scrape_news(tickers=None, hours=168):
             ET.ParseError,
         ) as exc:
 
-            print(
-                f"Could not fetch news for {ticker}: {exc}"
-            )
+            raise RuntimeError(f"RSS download failed for {ticker}") from exc
 
         time.sleep(1)
 
@@ -172,37 +180,8 @@ def scrape_news(tickers=None, hours=168):
 
     output_path = DATA_DIR / "news_raw.csv"
 
-    # Load the existing archive.
-    if output_path.exists():
-
-        try:
-
-            old_df = pd.read_csv(
-                output_path,
-                encoding="utf-8",
-            )
-
-            old_df = _prepare_news_frame(old_df)
-
-            print(
-                f"\nExisting archive: {len(old_df)} article rows."
-            )
-
-        except (
-            OSError,
-            pd.errors.ParserError,
-            UnicodeDecodeError,
-        ) as exc:
-
-            print(
-                f"\nWarning: could not read existing archive: {exc}"
-            )
-
-            old_df = pd.DataFrame(columns=COLUMNS)
-
-    else:
-
-        old_df = pd.DataFrame(columns=COLUMNS)
+    if new_df.empty:
+        raise RuntimeError("No usable RSS records")
 
     # New articles take priority when a URL already exists.
     combined_df = pd.concat(
@@ -241,11 +220,7 @@ def scrape_news(tickers=None, hours=168):
     combined_df = combined_df[COLUMNS]
 
     # Save using UTF-8.
-    combined_df.to_csv(
-        output_path,
-        index=False,
-        encoding="utf-8",
-    )
+    write_csv(combined_df, output_path)
 
     print("\nNews archive updated successfully!")
 

@@ -1,6 +1,8 @@
 
 import re
 import hashlib
+from config import DATA_DIR
+from pipeline_io import write_csv
 import pandas as pd
 
 from collections import defaultdict
@@ -11,8 +13,8 @@ from difflib import SequenceMatcher
 # CONFIGURATION
 # ==================================================
 
-INPUT_FILE = "data/narrative_articles.csv"
-OUTPUT_FILE = "data/source_intelligence.csv"
+INPUT_FILE = DATA_DIR / "narrative_articles.csv"
+OUTPUT_FILE = DATA_DIR / "source_intelligence.csv"
 
 SIMILARITY_THRESHOLD = 0.90
 
@@ -1214,10 +1216,7 @@ def main():
 
     print("\n[5/5] Saving intelligence report...")
 
-    df.to_csv(
-        OUTPUT_FILE,
-        index=False
-    )
+    write_csv(df, OUTPUT_FILE)
 
     print_report(df)
 

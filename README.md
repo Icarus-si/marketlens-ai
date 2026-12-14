@@ -42,26 +42,45 @@ flowchart TD
 | Cryptocurrencies | BTC, ETH, SOL, DOGE, XRP |
 | Comparison benchmark | S&P 500 (^GSPC) |
 
+## Release verification
+
+**V1.0.0 is feature-frozen and awaiting live acceptance.** See the [changelog](CHANGELOG.md) for the two phases of release work.
+
+Offline verification on 14 December 2026 used Windows and Python 3.13.2.
+
+| Check | Verified result |
+| --- | --- |
+| Regression suite | 21/21 passed, including 14 reliability tests and 7 market-window and dashboard tests |
+| Python compilation | All 19 project modules and entry points compiled, excluding tests and local backups |
+| Streamlit smoke tests | All seven pages opened with both empty and populated temporary data directories, with no application errors or uncaught exceptions |
+| Development environment | All 14 direct requirements and 92 pinned entries matched installed versions. `pip check` found no broken dependencies |
+| Clean Windows installation | A temporary Python 3.13.2 environment installed `requirements.txt`, passed `pip check` and all 21 tests, and imported the NLP, market data and dashboard libraries |
+| Scoring review | Formulas, weights and analytical thresholds unchanged from `b0c565c`. Completed-bar eligibility and corrected headline caching can change inputs |
+
+The smoke tests exercised page loading, not every interaction or visual layout. On the copied snapshot, 10 of 165 saved event–asset records were hidden because their completed observations could not be verified. The optional semantic audit predates the quality report. Missing-file warnings on an empty installation are expected.
+
+**Open data issue.** Yahoo Finance returned a timestamp but null open, high, low, close and volume values for 13 December 2026 UTC for BTC, ETH, SOL, DOGE and XRP. The date is missing from all five saved series. Sunday is a normal crypto trading day. No prices have been interpolated or substituted. Until valid data is available, windows crossing the gap can span extra calendar time and the pipeline will reject a replacement with the same gap. Recheck all five histories and complete a live nine-stage run before signing off the release.
+
 ## Development snapshot
 
-Local run on **14 December 2026**. These are observed dataset counts, not accuracy or investment performance metrics. Results change with subsequent updates.
+Local files inspected on **14 December 2026**. Counts describe the saved archive before dashboard filtering. File presence alone does not establish completeness or analytical accuracy.
 
 | Metric | Value |
 | --- | ---: |
-| Asset-headline records | 8,376 |
-| Quality-filtered records | 5,617 |
-| Records retained for review | 1,720 |
-| Excluded records | 1,039 |
-| Unique filtered articles | 5,490 |
+| Asset-headline records | 8,423 |
+| Quality-filtered records | 5,645 |
+| Records retained for review | 1,723 |
+| Excluded records | 1,055 |
+| Unique narrative articles | 5,517 |
 | Discovered narratives | 136 |
 | Evaluated narratives | 132 |
 | Event-asset records | 165 |
 | Market price observations (including benchmark) | 3,833 |
-| Available production datasets | 11/11 |
+| Production CSVs present | 11/11 |
 
 ## Getting started
 
-Developed locally on Windows with Python 3.13. Other platforms and fresh installations have not yet been acceptance-tested. Internet access is needed to collect news and prices and download pretrained models on the first run.
+Verified on Windows with Python 3.13.2. Other platforms, first-time model downloads and live end-to-end processing in the clean environment remain unverified. Internet access is needed for installation, news and price collection, and the first download of pretrained models.
 
 From the repository root in PowerShell:
 
@@ -70,13 +89,14 @@ python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install -r requirements.txt
 python -m pip check
+python -B -m unittest discover -s tests -v
 ```
 
 The optional `requirements-lock.txt` records the development environment's installed versions; it is not a cross-platform lockfile. Review it before using it on another system.
 
-Inspect `.env.example` and `config.py` for local configuration. If needed, copy `.env.example` to `.env` and populate only the settings required by your workflow. Never commit real credentials.
+The nine production stages use public feeds and do not load `.env`. See `config.py` for asset aliases. Never commit real credentials.
 
-Generate the local datasets:
+Generate the local datasets when the provider has complete historical coverage. See the [open data issue](#release-verification) before running the pipeline.
 
 ```powershell
 python update_pipeline.py
@@ -112,7 +132,20 @@ The audit writes recommendations to `data/semantic_relevance_audit.csv` without 
 | 8 | `event_impact_engine` |
 | 9 | `event_intelligence_ranking` |
 
-The orchestrator runs stages sequentially, checks output availability and reports failures and execution times.
+### Running and recovering a pipeline update
+
+Use `python update_pipeline.py` or the dashboard update button. Both use the same local OS lock. An overlapping invocation exits with an error and leaves the active run's status alone. Running individual modules bypasses the generation lock. Do not run those modules alongside an update.
+
+Each run writes to a fresh `data/runs/<id>/stage/` directory. The pipeline validates all eleven CSVs before publication. Missing, stale, malformed or empty outputs, incomplete price histories and inconsistent article or event keys fail the run. A first collection without enough news for any validated events will therefore fail. The staged CSVs remain available for inspection.
+
+Market validation expects the configured one-year daily feed. It requires at least 358 days between the first and last observations, matching US stock and S&P 500 dates, continuous crypto dates and endpoints within five calendar days across markets. A rolling window may advance its start by the end-date change plus four calendar days. These checks cannot detect every provider error, including identical stale responses across feeds.
+
+- Read `data/pipeline_status.json` for the latest run and `data/runs/<id>/status.json` for its history, stage durations, output counts and failure stage. A run marked `success` retains its validated CSVs under `stage/`.
+- Before publication, the pipeline saves the existing files under `data/runs/<id>/previous/`. Each live file is replaced atomically. Readers may briefly see different generations during the multi-file swap. Reload the dashboard after completion.
+- Failed publication triggers rollback. After a crash, the next pipeline invocation recovers an interrupted publication before starting another run. If a file is locked, close the application holding it and retry. Keep the run directory and status file together until recovery succeeds.
+- For manual recovery, stop writers, preserve a separate copy of the live files and restore all eleven CSVs from one successful run's `stage/` directory. Individual module writes keep prior versions in `data/backups/<id>/`. Run directories and backups are local, ignored by Git and retained without automatic pruning. Monitor disk usage and keep independent backups.
+
+Run the offline regression suite from the repository root with `python -B -m unittest discover -s tests -v`. The tests use temporary data and require no model downloads.
 
 ## Dashboard workspace
 
@@ -152,6 +185,18 @@ Publisher categories and attributed origins provide coverage context. Exact dupl
 
 US stock event dates use New York local publication times: pre-market news maps to the same available session, while during-market and after-market news map to the next available session. Cryptocurrency events use the next UTC daily observation. Event-day returns measure baseline close to event-session close; subsequent 1, 3 and 7 observation returns start from the event-session close. For US stocks, excess returns subtract the matching S&P 500 return. Cryptocurrency returns have no S&P 500 adjustment. Volume and range changes use a preceding 20-observation baseline; volatility-adjusted returns are descriptive rather than significance tests.
 
+### Evidence timing and completed observations
+
+Event Intelligence shows the first and last counted publications in UTC and their elapsed duration for both the full narrative and the selected asset. A multi-asset headline can support several assets. Full-narrative sentiment and event credibility are retrospective and can include coverage published after the measured reaction.
+
+Evidence flags compare publication timestamps with the actual third and seventh post-event closes. The third observation supplies the ranking return. The seventh completes the displayed window. A publication exactly at the close is included in the window. A missing endpoint is pending. Flags do not remove later headlines or turn the analysis into a backtest.
+
+The price archive retains downloaded rows. Market analysis uses bars closed by the start of collection. Crypto days end at the next UTC midnight. US stocks and the S&P 500 use 16:00 New York time, conservatively delaying recognition on early-close days. Older CSVs use file modification time as an estimate, which copying or editing can change. The dashboard hides saved events whose observations cannot be confirmed and keeps original rank numbers.
+
+**Scoring inputs can change.** An unfinished bar can postpone the event session or remove the third or seventh observation. Below three completed post-event observations, market reaction and alignment are unavailable. Available weights are renormalised. With three through six observations the reaction can be scored while the full window remains partial. Scores and ranks can therefore change on rebuild without a formula change.
+
+Raw returns measure the asset alone. For US stocks, return magnitude uses the asset return minus the S&P 500 return over the same dates. Crypto uses raw returns. Volatility adjustment uses raw returns. Sentiment alignment compares the sign of the counted asset-specific mean sentiment across the entire narrative with the raw three-observation return, even if the excess return points the other way.
+
 ### Event intelligence ranking
 
 | Component | Weight |
@@ -165,7 +210,7 @@ Missing components are omitted and available weights renormalised. Validation sc
 
 ## Evaluation and limitations
 
-- Local production pipeline execution completed successfully across nine stages; all seven dashboard pages were visually checked before final styling changes. Full interaction and clean-install tests remain outstanding.
+- Clusters, publisher counts, credibility and mean sentiment use the full retained archive. Later evidence can change how an earlier event is described. The timing flags reveal some of this look-ahead bias but cannot reconstruct what was knowable at publication.
 - The quality engine reported 28/28 rule self-tests passed. These do not establish classification accuracy on unseen headlines.
 - An earlier semantic audit of 1,237 uncertain records recommended 169 as likely relevant and 98 as likely irrelevant, leaving 970 uncertain. Manual inspection found false exclusions; the audit is advisory only.
 - The 8,322-record pipeline snapshot preceding the final dashboard run reported 81.3% unclustered articles and a silhouette score of 0.312. Clustering quality and relevance require further labelled evaluation.
@@ -174,9 +219,14 @@ Missing components are omitted and available weights renormalised. Validation sc
 - Retrospective ranking incorporates subsequent market returns and is not a prospective prediction model. Historical point-in-time backtesting, out-of-sample validation and causal identification have not been completed.
 - Source data and models are subject to their providers' terms. Review applicable terms before redistributing datasets or deploying publicly.
 
-## Future work
+## V2 roadmap
 
-Labelled relevance and event evaluation, improved narrative naming and clustering, point-in-time historical backtesting, additional source coverage and deployment testing.
+These are proposed research and engineering priorities beyond the V1.0 freeze.
+
+1. Build labelled relevance and event datasets to measure false exclusions, duplicate handling and clustering quality.
+2. Separate recurring events over time and improve narrative names. Preserve when each article and price first became available.
+3. Evaluate point-in-time historical reconstruction and out-of-sample backtesting with explicit evidence cutoffs and completed market sessions.
+4. Assess additional source coverage, redistribution permissions, reproducibility across platforms and deployment safeguards.
 
 ## Technology stack
 

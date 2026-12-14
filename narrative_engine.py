@@ -1,5 +1,7 @@
 
 import re
+from config import DATA_DIR
+from pipeline_io import write_csv
 import pandas as pd
 import numpy as np
 
@@ -13,9 +15,9 @@ from sklearn.metrics import silhouette_score
 # CONFIGURATION
 # --------------------------------------------------
 
-INPUT_FILE = "data/news_quality_report.csv"
-SUMMARY_FILE = "data/narratives.csv"
-ARTICLES_FILE = "data/narrative_articles.csv"
+INPUT_FILE = DATA_DIR / "news_quality_report.csv"
+SUMMARY_FILE = DATA_DIR / "narratives.csv"
+ARTICLES_FILE = DATA_DIR / "narrative_articles.csv"
 
 MODEL_NAME = "sentence-transformers/all-MiniLM-L6-v2"
 
@@ -340,9 +342,9 @@ def main():
 
     print("\n[6/6] Saving narrative results...")
 
-    articles.to_csv(ARTICLES_FILE, index=False)
+    write_csv(articles, ARTICLES_FILE)
 
-    summary.to_csv(SUMMARY_FILE, index=False)
+    write_csv(summary, SUMMARY_FILE)
 
     # --------------------------------------------------
     # QUALITY METRICS

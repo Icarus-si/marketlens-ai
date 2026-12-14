@@ -2,7 +2,13 @@
 """Download daily stock, cryptocurrency and benchmark market data."""
 
 from pathlib import Path
+import sys
 
+if __package__ in (None, ""):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from config import DATA_DIR
+from pipeline_io import write_csv
 import pandas as pd
 import yfinance as yf
 
@@ -10,10 +16,6 @@ import yfinance as yf
 # ============================================================
 # CONFIGURATION
 # ============================================================
-
-PROJECT_ROOT = Path(__file__).resolve().parent.parent
-
-DATA_DIR = PROJECT_ROOT / "data"
 
 OUTPUT_FILE = DATA_DIR / "market_prices.csv"
 
@@ -195,6 +197,7 @@ def fetch_prices(
     interval: str = "1d",
 ) -> pd.DataFrame:
 
+    collection_started = pd.Timestamp.now(tz="UTC")
     all_prices = []
 
     print("\n" + "=" * 65)
@@ -251,12 +254,8 @@ def fetch_prices(
     # VALIDATE RESULTS
     # --------------------------------------------------------
 
-    if not all_prices:
-
-        print("\nNo market data downloaded.")
-        print("Existing market_prices.csv was not changed.")
-
-        return pd.DataFrame()
+    if len(all_prices) != len(ASSET_TICKERS) + len(BENCHMARK_TICKERS):
+        raise RuntimeError("Incomplete market download; previous dataset retained")
 
     print("\n[3/3] Combining and saving market data...")
 
@@ -283,10 +282,8 @@ def fetch_prices(
         exist_ok=True,
     )
 
-    prices.to_csv(
-        OUTPUT_FILE,
-        index=False,
-    )
+    prices["collection_started_utc"] = collection_started.isoformat()
+    write_csv(prices, OUTPUT_FILE)
 
     # --------------------------------------------------------
     # SUMMARY

@@ -4,6 +4,9 @@ import warnings
 from pathlib import Path
 
 import numpy as np
+from config import DATA_DIR
+from market_windows import completed_prices
+from pipeline_io import write_csv
 import pandas as pd
 
 
@@ -11,7 +14,6 @@ import pandas as pd
 # CONFIGURATION
 # ============================================================
 
-DATA_DIR = Path("data")
 
 NARRATIVES_FILE = DATA_DIR / "validated_narratives_v4.csv"
 ARTICLES_FILE = DATA_DIR / "validated_articles_v4.csv"
@@ -408,6 +410,7 @@ def load_data():
         subset=["Date", "Close", "asset"]
     )
 
+    prices = completed_prices(prices, PRICES_FILE)
     prices = prices.sort_values(
         ["asset", "Date"]
     ).reset_index(drop=True)
@@ -1482,10 +1485,7 @@ def main():
     # SAVE
     # --------------------------------------------------------
 
-    report.to_csv(
-        OUTPUT_FILE,
-        index=False
-    )
+    write_csv(report, OUTPUT_FILE)
 
     print("\n[7/7] Generating summary...")
 

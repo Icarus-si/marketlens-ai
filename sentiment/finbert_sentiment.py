@@ -14,9 +14,9 @@ if hasattr(sys.stderr, "reconfigure"):
         errors="replace"
     )
 import pandas as pd
-from transformers import pipeline
 
 from config import DATA_DIR
+from pipeline_io import previous, write_csv
 
 MODEL_NAME = "ProsusAI/finbert"
 BATCH_SIZE = 16
@@ -46,6 +46,7 @@ def score_headlines(texts):
     print(f"Loading FinBERT model: {MODEL_NAME}")
     print("The first run may take a few minutes to download the model.")
 
+    from transformers import pipeline
     classifier = pipeline(
         "text-classification",
         model=MODEL_NAME,
@@ -139,11 +140,12 @@ def main():
         print("No valid headlines were found in the news archive.")
         return
 
-    old_scored = load_csv(output_path)
+    cache_keys = KEY_COLUMNS + ["title"]
+    old_scored = load_csv(previous(output_path))
 
     if not old_scored.empty and all(
         column in old_scored.columns
-        for column in KEY_COLUMNS + SENTIMENT_COLUMNS
+        for column in cache_keys + SENTIMENT_COLUMNS
     ):
         old_scored["asset"] = (
             old_scored["asset"].fillna("").astype(str).str.upper().str.strip()
@@ -151,20 +153,20 @@ def main():
         old_scored["url"] = old_scored["url"].fillna("").astype(str).str.strip()
 
         old_scores = old_scored[
-            KEY_COLUMNS + SENTIMENT_COLUMNS
+            cache_keys + SENTIMENT_COLUMNS
         ].drop_duplicates(
             subset=KEY_COLUMNS,
             keep="first",
         )
     else:
         old_scores = pd.DataFrame(
-            columns=KEY_COLUMNS + SENTIMENT_COLUMNS
+            columns=cache_keys + SENTIMENT_COLUMNS
         )
 
     # Start with the current archive's metadata and attach any existing scores.
     df = raw_df.merge(
         old_scores,
-        on=KEY_COLUMNS,
+        on=cache_keys,
         how="left",
     )
 
@@ -174,6 +176,7 @@ def main():
 
     missing_scores = (
         df["sentiment_label"].isna()
+        | df["sentiment_confidence"].isna()
         | df["sentiment_score"].isna()
     )
 
@@ -204,11 +207,7 @@ def main():
     )
 
     DATA_DIR.mkdir(parents=True, exist_ok=True)
-    df.to_csv(
-        output_path,
-        index=False,
-        encoding="utf-8",
-    )
+    write_csv(df, output_path)
 
     print(f"\nSaved scored archive to: {output_path}")
     print(f"Total scored articles: {len(df)}")

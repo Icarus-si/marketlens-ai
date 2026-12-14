@@ -1,13 +1,12 @@
 ﻿"""Shared configuration for the sentiment dashboard."""
 
 from pathlib import Path
-from dotenv import load_dotenv
+import os
 
 PROJECT_ROOT = Path(__file__).resolve().parent
-DATA_DIR = PROJECT_ROOT / "data"
+DATA_DIR = Path(os.environ.get("MARKETLENS_STAGE_DIR", PROJECT_ROOT / "data"))
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 
-load_dotenv(PROJECT_ROOT / ".env")
 
 TICKER_ALIASES = {
     "AAPL": ["AAPL", "Apple Inc"],

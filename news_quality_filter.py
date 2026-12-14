@@ -6,11 +6,13 @@ Only Keep records should enter narrative discovery. Review is not verification.
 import re
 import unicodedata
 from pathlib import Path
+from config import DATA_DIR
+from pipeline_io import write_csv
 import pandas as pd
 
 ROOT = Path(__file__).resolve().parent
-INPUT_FILE = ROOT / 'data/news_scored.csv'
-OUTPUT_FILE = ROOT / 'data/news_quality_report.csv'
+INPUT_FILE = DATA_DIR / "news_scored.csv"
+OUTPUT_FILE = DATA_DIR / "news_quality_report.csv"
 
 ASSET_NAMES = {
     'AAPL': r'\bapple\b|\biphone\b|\bipad\b|\bmacbook\b|\bcupertino\b',
@@ -201,10 +203,7 @@ def main():
     results = [classify_headline(t,a,s) for t,a,s in zip(df['title'],df['asset'],source)]
     cols = ['quality_status','quality_flag','asset_relevance','relevance_reason']
     df[cols] = pd.DataFrame(results, columns=cols, index=df.index)
-    # Atomic replacement prevents a failed write from destroying prior report.
-    temp = OUTPUT_FILE.with_suffix('.csv.tmp')
-    df.to_csv(temp, index=False)
-    temp.replace(OUTPUT_FILE)
+    write_csv(df, OUTPUT_FILE)
     print('\n========== FINANCIAL NEWS QUALITY ENGINE V2.1 ==========')
     print(f'Total articles: {len(df):,}')
     for status in ('Keep','Review','Exclude'):

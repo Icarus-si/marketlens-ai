@@ -3,6 +3,8 @@ import hashlib
 import warnings
 
 import numpy as np
+from config import DATA_DIR
+from pipeline_io import write_csv
 import pandas as pd
 
 
@@ -10,11 +12,11 @@ import pandas as pd
 # CONFIGURATION
 # ============================================================
 
-INPUT_FILE = "data/narrative_articles.csv"
-SOURCE_FILE = "data/source_intelligence.csv"
+INPUT_FILE = DATA_DIR / "narrative_articles.csv"
+SOURCE_FILE = DATA_DIR / "source_intelligence.csv"
 
-OUTPUT_NARRATIVES = "data/validated_narratives_v4.csv"
-OUTPUT_ARTICLES = "data/validated_articles_v4.csv"
+OUTPUT_NARRATIVES = DATA_DIR / "validated_narratives_v4.csv"
+OUTPUT_ARTICLES = DATA_DIR / "validated_articles_v4.csv"
 
 MIN_ARTICLES = 3
 
@@ -956,15 +958,9 @@ if not validated.empty:
         range(1, len(validated) + 1),
     )
 
-validated.to_csv(
-    OUTPUT_NARRATIVES,
-    index=False,
-)
+write_csv(validated, OUTPUT_NARRATIVES)
 
-articles.to_csv(
-    OUTPUT_ARTICLES,
-    index=False,
-)
+write_csv(articles, OUTPUT_ARTICLES)
 
 
 # ============================================================

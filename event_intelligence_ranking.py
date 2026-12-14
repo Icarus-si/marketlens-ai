@@ -2,6 +2,9 @@
 from pathlib import Path
 
 import numpy as np
+from config import DATA_DIR
+from market_windows import completed_prices, verified_windows
+from pipeline_io import write_csv
 import pandas as pd
 
 
@@ -10,7 +13,6 @@ import pandas as pd
 # ============================================================
 
 ROOT = Path(__file__).resolve().parent
-DATA_DIR = ROOT / "data"
 
 INPUT_FILE = DATA_DIR / "event_impact_report.csv"
 OUTPUT_FILE = DATA_DIR / "event_intelligence_ranking.csv"
@@ -78,6 +80,10 @@ def load_data():
         raise FileNotFoundError(INPUT_FILE)
 
     df = pd.read_csv(INPUT_FILE)
+    price_file = DATA_DIR / "market_prices.csv"
+    prices = completed_prices(pd.read_csv(price_file), price_file)
+    if len(verified_windows(df, prices)) != len(df):
+        raise ValueError("Impact report includes unverified bars. Rebuild event impact before ranking.")
 
     required = [
         "asset",
@@ -653,7 +659,7 @@ def save_report(df):
 
     df["intelligence_rank"] = np.arange(1, len(df) + 1)
 
-    df.to_csv(OUTPUT_FILE, index=False)
+    write_csv(df, OUTPUT_FILE)
 
     return df
 

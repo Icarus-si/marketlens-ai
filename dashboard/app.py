@@ -11,6 +11,10 @@ from plotly.subplots import make_subplots
 import streamlit as st
 
 ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+from market_windows import completed_prices, evidence_for_event, verified_windows
+
 DATA_DIR = ROOT / "data"
 SCORED_FILE = DATA_DIR / "news_scored.csv"
 PRICE_FILE = DATA_DIR / "market_prices.csv"
@@ -149,9 +153,58 @@ def parse_bool(value, default=False):
     return bool(value)
 
 
-def is_complete_market_window(row):
+def has_three_observations(row):
     """Check whether the event has sufficient post-event observations."""
     return parse_bool(row.get("market_observations_sufficient", False))
+
+
+def checked_events(events):
+    if events is None or events.empty:
+        return events
+    try:
+        prices = completed_prices(pd.read_csv(PRICE_FILE), PRICE_FILE)
+        checked = verified_windows(events, prices)
+    except (OSError, ValueError, KeyError) as exc:
+        st.warning(f"Cannot verify completed market observations. {exc}")
+        return events.iloc[:0]
+    if len(checked) < len(events):
+        st.warning(f"Hidden {len(events)-len(checked)} saved event(s) with unfinished or "
+                   "unverifiable observations. Rebuild the reports with completed bars. "
+                   "Remaining ranks retain their original positions.")
+    return checked
+
+
+def reset_event_filters():
+    st.session_state.update(event_asset_filter="All assets", event_tier_filter="All tiers",
+                            event_credibility_filter="All levels")
+    st.session_state.pop("selected_intelligence_event", None)
+
+
+def evidence_details(articles, event):
+    narrative, supporting = evidence_for_event(articles, event)
+    for scope, rows in (("Full narrative", narrative), (event["asset"], supporting)):
+        first, last = rows.published_at.min(), rows.published_at.max()
+        if pd.notna(first):
+            st.caption(f"{scope} - {len(rows)} counted articles - First {first:%Y-%m-%d %H:%M:%S} UTC "
+                       f"- Last {last:%Y-%m-%d %H:%M:%S} UTC - Duration {last-first}")
+        else:
+            st.caption(f"{scope} - {len(rows)} counted articles - Dates unavailable")
+    for n in (3, 7):
+        end = event[f"end_{n}"]
+        if pd.isna(end):
+            st.caption(f"{n}-observation window pending. Later evidence cannot yet be assessed.")
+            continue
+        col = f"After {n} obs?"
+        late = int(narrative[col].eq("Yes").sum())
+        asset_late = int(supporting[col].eq("Yes").sum())
+        message = (f"{n}-observation window ended {end:%Y-%m-%d %H:%M} UTC. "
+                   f"Evidence published later includes {late} narrative articles "
+                   f"and {asset_late} of those support {event['asset']}.")
+        if late:
+            st.warning(message)
+        else:
+            st.caption(message)
+    return supporting
 
 
 def overview():
@@ -160,7 +213,7 @@ def overview():
         return
     raw = read_data("news_scored.csv", optional=True)
     narratives = read_data("narratives.csv", optional=True)
-    events = read_data("event_intelligence_ranking.csv", optional=True)
+    events = checked_events(read_data("event_intelligence_ranking.csv", optional=True))
     cols=st.columns(4)
     cols[0].metric("Scored archive", f"{len(raw):,}" if raw is not None else "N/A")
     cols[1].metric("Assets in view", df["asset"].nunique())
@@ -237,7 +290,7 @@ def overview():
         st.subheader("Top-ranked intelligence candidates")
         fields=[c for c in ["intelligence_rank","asset","narrative","intelligence_score","event_credibility_band","ranking_market_status","score_coverage_pct"] if c in events.columns]
         st.dataframe(events.sort_values("intelligence_rank")[fields].head(8),hide_index=True,use_container_width=True)
-        st.caption("Heuristic candidate rankings are not verified facts or trading signals. See Event Intelligence for evidence and market coverage.")
+        st.caption("Rankings and event credibility use retrospective evidence. See Event Intelligence for evidence and market coverage.")
 
 
 def asset_explorer():
@@ -340,6 +393,7 @@ def asset_explorer():
                     subset=["Date", "Close", "asset"]
                 ).copy()
 
+                price_df = completed_prices(price_df, PRICE_FILE)
                 price_assets = sorted(set(price_df["asset"].unique()) & set(df["asset"].unique()))
                 price_options = [
                     asset for asset in price_assets
@@ -923,6 +977,7 @@ def narrative_radar():
                     subset=["Date", "Close", "asset"]
                 ).copy()
 
+                radar_prices = completed_prices(radar_prices, PRICE_FILE)
                 radar_news = df.copy()
                 radar_news["asset"] = (
                     radar_news["asset"].astype(str).str.upper()
@@ -1062,7 +1117,7 @@ def narrative_radar():
                             "Latest matched date": latest["date"].date(),
                             "Radar signal": signal,
                             "Daily articles": int(latest["article_count"]),
-                            "Observation caveat": "; ".join((["Small sample (<5)"] if latest["article_count"] < 5 else []) + (["Current/future UTC date: bar may be incomplete"] if latest["date"].date() >= pd.Timestamp.now(tz="UTC").date() else [])) or "No automatic caveat",
+                            "Observation caveat": "Small sample (<5)" if latest["article_count"] < 5 else "No automatic caveat",
                             "Average sentiment": sentiment_value,
                             "Daily price return (%)": return_value,
                             "Sentiment shock (z)": sentiment_z,
@@ -1083,7 +1138,7 @@ def narrative_radar():
                 else:
                     flagged = radar_result["Observation caveat"].ne("No automatic caveat").sum()
                     if flagged:
-                        st.warning(f"{flagged} asset observation(s) have small headline samples or potentially unfinished daily bars. Treat radar signals as provisional. A sample below five is a display caution, not a validated statistical threshold.")
+                        st.warning(f"{flagged} asset observation(s) have small headline samples. A sample below five is a display caution, not a validated statistical threshold.")
                     divergence_count = int(radar_result["_divergence"].sum())
                     anomaly_count = int(
                         (
@@ -1207,7 +1262,7 @@ def narrative_radar():
         show_table(clusters, "narratives")
         evidence=read_data("validated_narratives_v4.csv",optional=True)
         if evidence is not None:
-            st.subheader("Narrative validation")
+            st.subheader("Narrative validation (retrospective)")
             show_table(evidence,"validated_narratives")
 
 
@@ -1216,7 +1271,7 @@ def event_intelligence():
     st.subheader("Ranked financial event candidates")
 
     st.caption(
-        "Ranks validated financial events using event credibility, "
+        "Ranks validated financial events using retrospective event credibility, "
         "publisher evidence, observed market reaction and sentiment alignment. "
         "Scores describe available evidence, not future price predictions."
     )
@@ -1231,7 +1286,7 @@ def event_intelligence():
     else:
 
         try:
-            event_df = pd.read_csv(RANKING_FILE)
+            event_df = checked_events(pd.read_csv(RANKING_FILE))
 
             if event_df.empty:
                 st.info("No event intelligence records are available.")
@@ -1372,6 +1427,7 @@ def event_intelligence():
                         key="event_credibility_filter",
                     )
 
+                st.button("Reset filters", on_click=reset_event_filters)
                 visible_events = event_df.copy()
 
                 if event_asset_filter != "All assets":
@@ -1429,7 +1485,7 @@ def event_intelligence():
 
                 complete_count = int(
                     visible_events.apply(
-                        is_complete_market_window,
+                        has_three_observations,
                         axis=1,
                     ).sum()
                 )
@@ -1451,7 +1507,7 @@ def event_intelligence():
 
                     insufficient_events = visible_events[
                         ~visible_events.apply(
-                            is_complete_market_window,
+                            has_three_observations,
                             axis=1,
                         )
                     ]
@@ -1480,8 +1536,8 @@ def event_intelligence():
                         "event_credibility_band": "Credibility",
                         "editorial_publisher_count": "Editorial publishers",
                         "wire_service_count": "Wire services",
-                        "event_day_return_pct": "Event-day return (%)",
-                        "post_event_return_3obs_pct": "Post-event return 3 obs (%)",
+                        "event_day_return_pct": "Raw event-day return (%)",
+                        "post_event_return_3obs_pct": "Raw return 3 obs (%)",
                         "ranking_market_reaction_score": "Market reaction score",
                         "ranking_sentiment_alignment_score": "Sentiment alignment",
                         "ranking_market_status": "Market status",
@@ -1514,10 +1570,10 @@ def event_intelligence():
                             "Sentiment alignment": st.column_config.NumberColumn(
                                 format="%.1f",
                             ),
-                            "Event-day return (%)": st.column_config.NumberColumn(
+                            "Raw event-day return (%)": st.column_config.NumberColumn(
                                 format="%+.2f%%",
                             ),
-                            "Post-event return 3 obs (%)": st.column_config.NumberColumn(
+                            "Raw return 3 obs (%)": st.column_config.NumberColumn(
                                 format="%+.2f%%",
                             ),
                         },
@@ -1540,7 +1596,7 @@ def event_intelligence():
                     chart_data["market evidence"] = chart_data.apply(
                         lambda row: (
                             "Sufficient"
-                            if is_complete_market_window(row)
+                            if has_three_observations(row)
                             else "Incomplete"
                         ),
                         axis=1,
@@ -1616,7 +1672,7 @@ def event_intelligence():
                     # --------------------------------------------------
 
                     st.divider()
-                    st.markdown("### Event credibility and source evidence")
+                    st.markdown("### Retrospective event credibility and source evidence")
 
                     detail_col1, detail_col2, detail_col3, detail_col4 = st.columns(4)
 
@@ -1679,7 +1735,7 @@ def event_intelligence():
                     )
 
                     source_col2.metric(
-                        "Total articles",
+                        "Narrative articles",
                         format_number(
                             safe_number(selected_event, "article_count"),
                             "",
@@ -1688,7 +1744,7 @@ def event_intelligence():
                     )
 
                     source_col3.metric(
-                        "Average event sentiment",
+                        "Full narrative sentiment (retrospective)",
                         format_number(
                             safe_number(selected_event, "average_event_sentiment"),
                             "",
@@ -1701,7 +1757,7 @@ def event_intelligence():
                     # --------------------------------------------------
 
                     st.divider()
-                    st.markdown("### Observed market reaction")
+                    st.markdown("### Observed market reaction - raw returns")
 
                     market_status = str(
                         selected_event.get(
@@ -1710,11 +1766,11 @@ def event_intelligence():
                         )
                     )
 
-                    market_complete = is_complete_market_window(
+                    has_reaction_window = has_three_observations(
                         selected_event
                     )
 
-                    if market_complete:
+                    if has_reaction_window:
                         st.success(
                             f"Market observation status: {market_status}"
                         )
@@ -1816,19 +1872,15 @@ def event_intelligence():
                     st.write("Three-observation benchmark excess return:", format_number(safe_number(selected_event, "excess_return_3obs_pct"), "%"))
                     st.write("Three-observation volatility-adjusted return:", format_number(safe_number(selected_event, "volatility_adjusted_return_3obs")))
                     # Explain the return measure correctly.
-                    if parse_bool(selected_event.get("benchmark_applied_bool", False)):
-                        st.caption(
-                            "For US stocks, the ranking market return uses "
-                            "benchmark-adjusted performance where available. "
-                            "Crypto returns are measured without an S&P 500 comparison."
-                        )
-                    else:
-                        st.caption(
-                            "Market returns are asset returns. No S&P 500 benchmark "
-                            "comparison is applied to crypto assets."
-                        )
+                    st.caption(
+                        "Raw returns measure the asset alone. Stock return magnitude uses the raw three-observation "
+                        "return minus the S&P 500 return on matching dates. Crypto uses the raw return. "
+                        "Alignment compares retrospective asset-specific sentiment with the raw three-observation "
+                        "return, even when the excess return has the opposite sign."
+                    )
+                    st.write("Retrospective asset sentiment", format_number(safe_number(selected_event, "average_sentiment"), "", 3))
 
-                    if not market_complete:
+                    if not has_reaction_window:
                         st.warning(
                             "Do not interpret a missing market reaction score as zero. "
                             "It means the required post-event observations are not "
@@ -1852,7 +1904,7 @@ def event_intelligence():
                     # --------------------------------------------------
 
                     st.divider()
-                    st.markdown("### Supporting headlines")
+                    st.markdown("### Supporting headlines and evidence dates")
 
                     if VALIDATED_ARTICLES_FILE.exists():
 
@@ -1864,73 +1916,7 @@ def event_intelligence():
                             st.info("No validated article records are available.")
 
                         else:
-                            selected_narrative_id = safe_number(
-                                selected_event,
-                                "narrative_id",
-                            )
-
-                            selected_asset = str(
-                                selected_event["asset"]
-                            ).upper()
-
-                            supporting = articles_df.copy()
-
-                            if (
-                                selected_narrative_id is not None
-                                and "narrative_id" in supporting.columns
-                            ):
-                                supporting["narrative_id"] = pd.to_numeric(
-                                    supporting["narrative_id"],
-                                    errors="coerce",
-                                )
-
-                                supporting = supporting[
-                                    supporting["narrative_id"]
-                                    == selected_narrative_id
-                                ].copy()
-
-                            # The actual file uses "assets", which can contain
-                            # more than one ticker.
-                            if "assets" in supporting.columns:
-
-                                supporting = supporting[
-                                    supporting["assets"]
-                                    .fillna("")
-                                    .astype(str)
-                                    .str.upper()
-                                    .str.contains(
-                                        rf"(?<![A-Z0-9]){selected_asset}(?![A-Z0-9])",
-                                        regex=True,
-                                    )
-                                ].copy()
-
-                            if selected_narrative_id is None or "narrative_id" not in supporting.columns or "assets" not in supporting.columns:
-                                supporting = supporting.iloc[0:0].copy()
-                            # Prefer counted articles to avoid duplicate or
-                            # syndicated copies dominating the evidence list.
-                            if "article_counted" in supporting.columns:
-
-                                counted = supporting[
-                                    supporting["article_counted"]
-                                    .astype(str)
-                                    .str.lower()
-                                    .isin(["true", "1", "yes"])
-                                ].copy()
-
-                                supporting = counted
-
-                            if "published_at" in supporting.columns:
-
-                                supporting["published_at"] = pd.to_datetime(
-                                    supporting["published_at"],
-                                    errors="coerce",
-                                    utc=True,
-                                )
-
-                                supporting = supporting.sort_values(
-                                    "published_at",
-                                    ascending=False,
-                                )
+                            supporting = evidence_details(articles_df, selected_event)
 
                             if supporting.empty:
 
@@ -1942,14 +1928,15 @@ def event_intelligence():
                             else:
 
                                 st.caption(
-                                    f"{len(supporting)} matching supporting article records "
-                                    "matched this event. Showing the latest 20."
+                                    "Showing up to 20 of the latest asset-specific headlines."
                                 )
 
                                 supporting = supporting.head(20).copy()
 
                                 display_mapping = {
                                     "published_at": "Published",
+                                    "After 3 obs?": "After 3 obs?",
+                                    "After 7 obs?": "After 7 obs?",
                                     "source_name": "Original source",
                                     "normalised_publisher": "Publisher",
                                     "publisher_type": "Publisher type",
@@ -2022,8 +2009,8 @@ def event_intelligence():
                               diversity and wire-service presence.
                             - Market reaction measures observed price movement
                               and market activity.
-                            - Sentiment alignment compares event sentiment
-                              with the observed market return.
+                            - Sentiment alignment compares retrospective asset sentiment
+                              with the raw three-observation return.
                             - Market observation status indicates whether
                               enough post-event data exists.
                             """
@@ -2159,6 +2146,12 @@ The automated pipeline has nine executable stages. The semantic relevance audit 
 | Event specificity | 15 |
 | Source evidence | 10 |
 
+Full-narrative sentiment and event credibility are retrospective. They include counted coverage across all linked assets. The first counted asset article anchors the reaction. Duration runs from first to last counted publication. Flags compare publication times with the third and seventh actual post-event closes. Later evidence stays in the scores.
+
+Only bars closed by collection enter market analysis. Crypto closes at the following UTC midnight. US equities and the benchmark use 16:00 New York time, conservatively including early-close days. Older files use their modification time as an estimate. Excluding an unfinished bar can delay event measurement, remove reaction and alignment inputs, or leave a seven-observation window partial. Available weights are renormalised.
+
+Raw returns measure the asset alone. Stock return magnitude uses excess return, while volatility adjustment and sentiment alignment use raw returns. Alignment compares the sign of retrospective asset-specific sentiment with the raw return over three observations.
+
 Publisher classification does not establish independent ownership, source reliability or factual truth. Narrative labels are machine-generated keywords, not verified event titles.
 
 ### Intelligence ranking
@@ -2179,7 +2172,7 @@ Event-day return is baseline close to event-session close. Subsequent returns st
 - Quality filtering can reject relevant items or retain irrelevant ones. Review items are excluded from production clustering.
 - DBSCAN can leave many articles unclustered; cluster IDs and scores can change across rebuilds.
 - News archives can contain duplicate, syndicated, incomplete or inaccurate reports. Supporting headlines are evidence for investigation, not verified claims.
-- The radar uses same-UTC-date comparisons and small rolling baselines; dates can differ across assets. Daily bars, including the latest potentially unfinished bar, cannot isolate precise intraday reactions.
+- The radar uses same-UTC-date comparisons and small rolling baselines; dates can differ across assets. Daily bars cannot isolate precise intraday reactions.
 - Overlapping event windows and market-wide movements can confound associations. Retrospective ranking uses later price observations and must not be treated as a real-time prediction or backtest.
 - No out-of-sample prediction performance or calibrated classifier accuracy has been established.
 

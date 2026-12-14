@@ -1,11 +1,17 @@
 
 """Run the complete AI Financial Intelligence pipeline."""
 
+import json
+import os
 import subprocess
 import sys
 import time
-from pathlib import Path
+from contextlib import contextmanager
 from datetime import datetime
+from pathlib import Path
+from uuid import uuid4
+
+from pipeline_io import SCHEMAS, copy_atomic, keys, read_checked, require, save_json
 
 
 PROJECT_ROOT = Path(__file__).resolve().parent
@@ -68,196 +74,145 @@ STEPS = [
     ),
 ]
 
+@contextmanager
+def pipeline_lock(root):
+    """OS locks expire even when the orchestrator crashes."""
+    root.mkdir(parents=True, exist_ok=True)
+    with (root / ".pipeline.lock").open("a+b") as handle:
+        try:
+            if os.name == "nt":
+                import msvcrt
+                handle.seek(0)
+                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as exc:
+            raise BlockingIOError("Cannot acquire pipeline lock; check active runs") from exc
+        yield
 
-# ============================================================
-# HELPERS
-# ============================================================
 
-def format_duration(seconds):
-    minutes, seconds = divmod(int(seconds), 60)
-    return f"{minutes}m {seconds}s"
+def reconcile(frames):
+    def match(left, right, fields):
+        require(keys(frames[left], fields) == keys(frames[right], fields),
+                f"{right}: inconsistent with {left}")
+
+    match("news_raw", "news_scored", "asset url title")
+    match("news_scored", "news_quality_report", "asset url title")
+    articles = frames["narrative_articles"]
+    quality = frames["news_quality_report"]
+    kept = quality.loc[quality.quality_status == "Keep"]
+    require(set(articles.article_key) <= set(kept.url), "Unexpected narrative article")
+    require(keys(articles, "article_key title") <= keys(kept, "url title"), "Narrative title mismatch")
+    counts = articles.loc[articles.narrative_id != -1].groupby("narrative_id").size()
+    require(counts.to_dict() == frames["narratives"].set_index("narrative_id").article_count.to_dict(),
+            "Narrative coverage mismatch")
+    for name in ("source_intelligence", "validated_articles_v4"):
+        match("narrative_articles", name, "article_key narrative_id assets")
+    validated = frames["validated_articles_v4"]
+    ids = set(frames["validated_narratives_v4"].narrative_id)
+    require(ids <= set(counts.index), "Unknown validated narrative")
+    counted = validated.loc[validated.article_counted.astype(str).str.lower().eq("true")
+                            & validated.narrative_id.isin(ids)]
+    require(counted.groupby("narrative_id").size().to_dict() ==
+            frames["validated_narratives_v4"].set_index("narrative_id").article_count.to_dict(),
+            "Validated coverage mismatch")
+    expected = {(row.narrative_id, asset.strip()) for row in counted.itertuples()
+                for asset in row.assets.split(",")}
+    require({i for i, _ in expected} == ids and
+            expected == keys(frames["event_impact_report"], "narrative_id asset"),
+            "Missing or unexpected event-asset records")
+    match("event_impact_report", "event_intelligence_ranking", "narrative_id asset")
 
 
-def print_header(title):
-    print("\n" + "=" * 70, flush=True)
-    print(title, flush=True)
-    print("=" * 70, flush=True)
+def record(root, state):
+    save_json(root / "runs" / state["id"] / "status.json", state)
+    save_json(root / "pipeline_status.json", state)
 
 
-# ============================================================
-# MAIN PIPELINE
-# ============================================================
+def recover(root):
+    status = root / "pipeline_status.json"
+    if not status.exists():
+        return
+    state = json.loads(status.read_text(encoding="utf-8"))
+    if state["status"] not in ("publishing", "running"):
+        return
+    run = root / "runs" / state["id"]
+    if state["status"] == "publishing":
+        for name in SCHEMAS:
+            backup = run / "previous" / name
+            if backup.exists():
+                copy_atomic(backup, root / name)
+            elif (root / name).exists():
+                (root / name).replace(run / ("unpublished-" + name))
+    state.update(status="failed", finished=now(), error=state.get("error", "Interrupted run"))
+    record(root, state)
+
+
+def now():
+    return datetime.now().astimezone().isoformat()
+
+
+def execute(root):
+    recover(root)
+    run_id = uuid4().hex
+    run = root / "runs" / run_id
+    stage = run / "stage"
+    stage.mkdir(parents=True)
+    state = dict(id=run_id, started=now(), status="running", completed=[], rows={})
+    record(root, state)
+    env = dict(os.environ, MARKETLENS_STAGE_DIR=str(stage), MARKETLENS_PREVIOUS_DIR=str(root))
+    frames = {}
+    try:
+        for index, (description, module, outputs) in enumerate(STEPS, 1):
+            state["stage"] = module
+            record(root, state)
+            print(f"[{index}/{len(STEPS)}] {description}", flush=True)
+            started = time.perf_counter()
+            for name in outputs:
+                require(not (stage / name).exists(), f"Stale output: {name}")
+            stage_time = (run / "status.json").stat().st_mtime_ns
+            subprocess.run([sys.executable, "-u", "-m", module], cwd=PROJECT_ROOT,
+                           env=env, check=True)
+            for name in outputs:
+                path = stage / name
+                require(path.is_file() and path.stat().st_mtime_ns >= stage_time,
+                        f"Missing or stale output: {name}")
+                frame = read_checked(path, prior=root / name)
+                frames[path.stem] = frame
+                state["rows"][name] = len(frame)
+            state["completed"].append(dict(module=module, seconds=round(time.perf_counter()-started, 3)))
+
+        reconcile(frames)
+        state["stage"] = "publication"
+        for name in SCHEMAS:
+            if (root / name).exists():
+                copy_atomic(root / name, run / "previous" / name)
+        state["status"] = "publishing"
+        record(root, state)
+        for name in SCHEMAS:
+            copy_atomic(stage / name, root / name)
+        state.update(status="success", finished=now())
+        record(root, state)
+    except BaseException as exc:
+        # The durable status determines whether publication needs rolling back.
+        recover(root)
+        state.update(status="failed", finished=now(), error=type(exc).__name__)
+        if isinstance(exc, subprocess.CalledProcessError):
+            state["exit_code"] = exc.returncode
+        record(root, state)
+        raise
+    print(f"All stages completed successfully. Run {run_id}", flush=True)
+
 
 def main():
-
-    pipeline_start = time.perf_counter()
-    total_steps = len(STEPS)
-
-    completed_steps = []
-    updated_files = []
-
-    print_header("AI FINANCIAL INTELLIGENCE PIPELINE")
-
-    print(
-        f"Started: {datetime.now():%Y-%m-%d %H:%M:%S}",
-        flush=True,
-    )
-    print(f"Total stages: {total_steps}", flush=True)
-    print(f"Project: {PROJECT_ROOT}", flush=True)
-
-    for index, (description, module, outputs) in enumerate(
-        STEPS, start=1
-    ):
-
-        print_header(
-            f"[{index}/{total_steps}] {description}"
-        )
-
-        print(f"Module: {module}", flush=True)
-
-        step_start = time.perf_counter()
-
-        # Record existing output timestamps.
-        previous_timestamps = {}
-
-        for filename in outputs:
-            path = DATA_DIR / filename
-
-            previous_timestamps[filename] = (
-                path.stat().st_mtime_ns
-                if path.exists()
-                else None
-            )
-
-        # Execute the engine using the active Python environment.
-        try:
-            result = subprocess.run(
-                [sys.executable, "-u", "-m", module],
-                cwd=PROJECT_ROOT,
-                check=False,
-            )
-
-        except OSError as error:
-            print_header("PIPELINE EXECUTION FAILED")
-            print(f"Failed module: {module}", flush=True)
-            print(f"Error: {error}", flush=True)
-            return 1
-
-        elapsed = time.perf_counter() - step_start
-
-        # Stop immediately if an engine fails.
-        if result.returncode != 0:
-
-            print_header("PIPELINE FAILED")
-
-            print(f"Failed stage: {description}", flush=True)
-            print(f"Failed module: {module}", flush=True)
-            print(f"Exit code: {result.returncode}", flush=True)
-            print(
-                f"Completed stages: {len(completed_steps)}"
-                f"/{total_steps}",
-                flush=True,
-            )
-
-            print(
-                "Remaining stages were not executed.",
-                flush=True,
-            )
-
-            return result.returncode
-
-        # Verify expected output files.
-        for filename in outputs:
-
-            path = DATA_DIR / filename
-
-            if not path.exists() or path.stat().st_size == 0:
-
-                print_header("OUTPUT VALIDATION FAILED")
-
-                print(
-                    f"Missing or empty output: {filename}",
-                    flush=True,
-                )
-
-                return 1
-
-            current_timestamp = path.stat().st_mtime_ns
-
-            if current_timestamp == previous_timestamps[filename]:
-
-                print(
-                    f"WARNING: {filename} was not rewritten.",
-                    flush=True,
-                )
-
-            else:
-
-                updated_files.append(filename)
-
-                print(
-                    f"Updated: {filename} "
-                    f"({path.stat().st_size:,} bytes)",
-                    flush=True,
-                )
-
-        completed_steps.append(
-            (description, elapsed)
-        )
-
-        print(
-            f"\nStage completed in {format_duration(elapsed)}",
-            flush=True,
-        )
-
-    # ========================================================
-    # FINAL SUMMARY
-    # ========================================================
-
-    total_elapsed = time.perf_counter() - pipeline_start
-
-    print_header("ALL PIPELINE STEPS COMPLETED SUCCESSFULLY!")
-
-    print(
-        f"Completed stages: {len(completed_steps)}/{total_steps}",
-        flush=True,
-    )
-
-    print(
-        f"Total execution time: {format_duration(total_elapsed)}",
-        flush=True,
-    )
-
-    print("\nSTAGE EXECUTION SUMMARY:", flush=True)
-
-    for index, (description, elapsed) in enumerate(
-        completed_steps, start=1
-    ):
-
-        print(
-            f"  {index}. {description}: "
-            f"{format_duration(elapsed)}",
-            flush=True,
-        )
-
-    print("\nUPDATED DATASETS:", flush=True)
-
-    for filename in updated_files:
-        print(f"  data/{filename}", flush=True)
-
-    print(
-        f"\nFiles rewritten: {len(updated_files)}",
-        flush=True,
-    )
-
-    print(
-        f"Finished: {datetime.now():%Y-%m-%d %H:%M:%S}",
-        flush=True,
-    )
-
-    print("=" * 70, flush=True)
-
-    return 0
+    try:
+        with pipeline_lock(DATA_DIR):
+            execute(DATA_DIR)
+        return 0
+    except Exception as exc:
+        print(f"Pipeline failed: {exc}", flush=True)
+        return 1
 
 
 if __name__ == "__main__":
