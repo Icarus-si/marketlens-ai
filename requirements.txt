@@ -1,0 +1,14 @@
+requests
+pandas
+numpy
+torch
+transformers
+sentence-transformers
+scikit-learn
+yfinance
+streamlit
+plotly
+python-dotenv
+praw
+schedule
+wordcloud

@@ -1,0 +1,36 @@
+# Secrets
+.env
+.env.*
+!.env.example
+.streamlit/secrets.toml
+*.pem
+*.key
+
+# Python environments and cache
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+
+# Generated datasets
+data/*
+!data/.gitkeep
+
+# Development backups
+dashboard/app_backup*.py
+*.bak
+*.backup
+*.log
+
+# Model caches
+.cache/
+models/
+huggingface/
+
+# Editor and operating system files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
