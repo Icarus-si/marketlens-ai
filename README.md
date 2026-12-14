@@ -18,7 +18,7 @@ MarketLens AI is a local, retrospective financial research platform that combine
 
 ## Dashboard Preview
 
-These five screenshots show the **14 December 2026 development snapshot** of MarketLens AI V1.0.
+These six screenshots show the **14 December 2026 development snapshot** of MarketLens AI V1.0.
 
 ### Market Overview
 
@@ -49,6 +49,12 @@ Select an asset and time range to examine closing prices alongside headline sent
 Compare how many headlines the filter kept, marked for review or excluded for each asset. The breakdown below the chart explains the most common filtering decisions.
 
 ![Data Quality showing stacked bars of filtering decisions by asset and a table of reasons](docs/screenshots/Data%20Quality.png)
+
+### System Health
+
+Check dataset availability and freshness, then review execution logs from the latest dashboard-triggered pipeline run. The pipeline validates file schemas, asset coverage and price history before publishing updates, preserving the previous datasets if validation fails.
+
+![System Health showing dataset availability, modification times and validation status](docs/screenshots/System%20Health.png)
 
 ## Architecture
 
