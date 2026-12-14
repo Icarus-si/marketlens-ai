@@ -16,6 +16,40 @@ MarketLens AI is a local, retrospective financial research platform that combine
 - Seven-page Streamlit dashboard with pipeline execution and dataset health checks.
 - Experimental semantic asset relevance audit, kept separate from production filtering.
 
+## Dashboard Preview
+
+These five screenshots show the **14 December 2026 development snapshot** of MarketLens AI V1.0.
+
+### Market Overview
+
+Compare headline sentiment across the 12 tracked assets. The charts show how often FinBERT classified headlines as positive, neutral or negative and how average sentiment varied by asset.
+
+![Market Overview showing headline sentiment counts and average FinBERT scores by asset](docs/screenshots/Market%20Overview.png)
+
+### Event Intelligence
+
+Filter ranked event candidates by asset, intelligence tier or credibility. The table combines retrospective evidence scores with observed returns and flags incomplete market windows.
+
+![Event Intelligence showing ranking filters, market coverage warnings and ranked candidates](docs/screenshots/Event%20Intelligence.png)
+
+### Narrative Radar
+
+Scan the latest matched news and market observations for each asset. The radar highlights unusual changes in headline volume or sentiment and shows where sentiment and price movements diverge.
+
+![Narrative Radar comparing headline activity, sentiment and daily returns across assets](docs/screenshots/Narrative%20Radar.png)
+
+### Asset Explorer
+
+Select an asset and time range to examine closing prices alongside headline sentiment. This view shows one month of Apple share prices and the percentage change over that period.
+
+![Asset Explorer showing the one-month AAPL closing price chart and period return](docs/screenshots/Asset%20Explorer.png)
+
+### Data Quality
+
+Compare how many headlines the filter kept, marked for review or excluded for each asset. The breakdown below the chart explains the most common filtering decisions.
+
+![Data Quality showing stacked bars of filtering decisions by asset and a table of reasons](docs/screenshots/Data%20Quality.png)
+
 ## Architecture
 
 ```mermaid
