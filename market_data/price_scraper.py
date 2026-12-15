@@ -2,12 +2,15 @@
 """Download daily stock, cryptocurrency and benchmark market data."""
 
 from pathlib import Path
+import os
 import sys
 
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from config import DATA_DIR
+from market_data import kraken
+from pipeline_io import CRYPTO
 from pipeline_io import write_csv
 import pandas as pd
 import yfinance as yf
@@ -45,20 +48,31 @@ BENCHMARK_TICKERS = {
 # DOWNLOAD AND PROCESS ONE TICKER
 # ============================================================
 
-def download_ticker(asset, ticker, period, interval, data_type):
+def download_ticker(asset, ticker, period, interval, data_type, collection_started=None):
 
     print(f"\nDownloading {asset} ({ticker})...")
 
     try:
 
-        data = yf.download(
-            ticker,
-            period=period,
-            interval=interval,
-            progress=False,
-            auto_adjust=True,
-            threads=False,
-        )
+        if asset in CRYPTO:
+            if os.getenv("MARKETLENS_KRAKEN_ENABLED") != "1":
+                raise RuntimeError("Kraken disabled pending data usage approval")
+            if (period, interval) != ("1y", "1d"):
+                raise ValueError("Kraken requires a one-year daily window")
+            data = kraken.download_daily(asset, collection_started)
+            provider, unit = "Kraken", asset
+        else:
+            data = yf.download(
+                ticker,
+                period=period,
+                interval=interval,
+                progress=False,
+                auto_adjust=True,
+                threads=False,
+                timeout=15,
+            )
+            provider = "Yahoo Finance"
+            unit = "shares" if data_type == "asset" else "reported index volume (shares)"
 
         if data.empty:
 
@@ -137,6 +151,8 @@ def download_ticker(asset, ticker, period, interval, data_type):
         data["asset"] = asset
         data["ticker"] = ticker
         data["data_type"] = data_type
+        data["data_provider"] = provider
+        data["volume_unit"] = unit
 
         # ----------------------------------------------------
         # DAILY RETURN
@@ -218,6 +234,7 @@ def fetch_prices(
             period=period,
             interval=interval,
             data_type="asset",
+            collection_started=collection_started,
         )
 
         if data is not None:

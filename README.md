@@ -7,7 +7,7 @@ MarketLens AI is a local, retrospective financial research platform that combine
 ## Features
 
 - Google News RSS collection and incremental FinBERT headline sentiment scoring.
-- Historical daily stock and cryptocurrency data via yfinance.
+- Daily prices from Yahoo Finance via yfinance for seven US stocks and the S&P 500, with Kraken Spot REST for five cryptocurrencies. Live collection is on hold.
 - Rule-based news quality and asset relevance filtering (Keep / Review / Exclude).
 - Semantic narrative discovery using MiniLM embeddings and DBSCAN.
 - Publisher classification, attribution and duplicate-aware coverage.
@@ -84,22 +84,27 @@ flowchart TD
 
 ## Release verification
 
-**V1.0.0 is feature-frozen and awaiting live acceptance.** See the [changelog](CHANGELOG.md) for the two phases of release work.
+**15 December 2026 ? Feature-frozen, pending live acceptance.** The nine-stage pipeline has not passed a live acceptance run. The dashboard can inspect private saved files offline.
 
-Offline verification on 14 December 2026 used Windows and Python 3.13.2.
+| Check | Result |
+|---|---|
+| Offline regression suite | 31/31 passed on Windows (21 existing and 10 Kraken tests) |
+| Streamlit AppTest | All seven pages rendered against saved data without exceptions or error messages. This checks page execution, not visual layout. |
+| Private production snapshot | 10/11 CSVs passed individual validation. The legacy Yahoo market file lacks 13 December UTC across all five cryptocurrencies. Full reconciliation remains pending. |
+| Dashboard safeguards | 10 saved events hidden because completed observations could not be verified. Four displayed events lack sufficient follow-up. The semantic audit predates the quality report. |
+| Earlier isolated provider test | 3,833 completed rows including 1,825 crypto observations. Production files remain unchanged. |
 
-| Check | Verified result |
-| --- | --- |
-| Regression suite | 21/21 passed, including 14 reliability tests and 7 market-window and dashboard tests |
-| Python compilation | All 19 project modules and entry points compiled, excluding tests and local backups |
-| Streamlit smoke tests | All seven pages opened with both empty and populated temporary data directories, with no application errors or uncaught exceptions |
-| Development environment | All 14 direct requirements and 92 pinned entries matched installed versions. `pip check` found no broken dependencies |
-| Clean Windows installation | A temporary Python 3.13.2 environment installed `requirements.txt`, passed `pip check` and all 21 tests, and imported the NLP, market data and dashboard libraries |
-| Scoring review | Formulas, weights and analytical thresholds unchanged from `b0c565c`. Completed-bar eligibility and corrected headline caching can change inputs |
+### Market data and limitations
 
-The smoke tests exercised page loading, not every interaction or visual layout. On the copied snapshot, 10 of 165 saved event–asset records were hidden because their completed observations could not be verified. The optional semantic audit predates the quality report. Missing-file warnings on an empty installation are expected.
+Yahoo Finance supplies adjusted stock and benchmark histories. Kraken supplies BTC, ETH, SOL, DOGE and XRP in USD under the existing internal tickers. Each crypto series requires 365 consecutive completed UTC days. The collector excludes the live candle and rejects incomplete responses after bounded request handling. It never fills gaps with Yahoo candles. Rows record `data_provider`, `volume_unit` and `collection_started_utc`.
 
-**Open data issue.** Yahoo Finance returned a timestamp but null open, high, low, close and volume values for 13 December 2026 UTC for BTC, ETH, SOL, DOGE and XRP. The date is missing from all five saved series. Sunday is a normal crypto trading day. No prices have been interpolated or substituted. Until valid data is available, windows crossing the gap can span extra calendar time and the pipeline will reject a replacement with the same gap. Recheck all five histories and complete a live nine-stage run before signing off the release.
+Kraken volume counts base coins traded on the specific USD pair. Changes in this series can differ substantially from broader market volume changes. Across matched dates, daily return correlations were at least 0.9996. Three of 165 event classifications changed, with no intelligence tier changes and the same ten top-ranked members. These results cover one snapshot. See the [isolated comparison](docs/kraken-v1-review.md).
+
+### Collection permissions
+
+Keep raw files and reports private. Do not run the pipeline or its dashboard button pending clearance. The Kraken switch remains unset. It prevents a successful market refresh but does not block earlier network requests.
+
+For Australian users, [Yahoo terms](https://legal.yahoo.com/au/en/yahoo/terms/otos/index.html) require express prior permission for automated collection for any purpose. [Kraken terms, section 9](https://www.kraken.com/au/legal/global-terms) restrict automated extraction and require written consent for third-party applications interacting with covered content. The [API guidance](https://docs-legacy.kraken.com/api/docs/guides/global-intro/) does not establish an educational exemption for this workflow. Confirm automated access, retention and processing before activation. Review display rights separately before sharing screenshots or outputs.
 
 ## Development snapshot
 
@@ -139,7 +144,7 @@ The nine production stages use public feeds and do not load `.env`. See `config.
 Generate the local datasets when the provider has complete historical coverage. See the [open data issue](#release-verification) before running the pipeline.
 
 ```powershell
-python update_pipeline.py
+# Pending provider permissions only. Live refresh is disabled.
 ```
 
 Launch the dashboard:
@@ -174,7 +179,7 @@ The audit writes recommendations to `data/semantic_relevance_audit.csv` without 
 
 ### Running and recovering a pipeline update
 
-Use `python update_pipeline.py` or the dashboard update button. Both use the same local OS lock. An overlapping invocation exits with an error and leaves the active run's status alone. Running individual modules bypasses the generation lock. Do not run those modules alongside an update.
+After provider clearance and activation, the entry points are `python update_pipeline.py` and the dashboard update button. Both use the same local OS lock. An overlapping invocation exits with an error and leaves the active run's status alone. Running individual modules bypasses the generation lock. Do not run those modules alongside an update.
 
 Each run writes to a fresh `data/runs/<id>/stage/` directory. The pipeline validates all eleven CSVs before publication. Missing, stale, malformed or empty outputs, incomplete price histories and inconsistent article or event keys fail the run. A first collection without enough news for any validated events will therefore fail. The staged CSVs remain available for inspection.
 
@@ -231,7 +236,7 @@ Event Intelligence shows the first and last counted publications in UTC and thei
 
 Evidence flags compare publication timestamps with the actual third and seventh post-event closes. The third observation supplies the ranking return. The seventh completes the displayed window. A publication exactly at the close is included in the window. A missing endpoint is pending. Flags do not remove later headlines or turn the analysis into a backtest.
 
-The price archive retains downloaded rows. Market analysis uses bars closed by the start of collection. Crypto days end at the next UTC midnight. US stocks and the S&P 500 use 16:00 New York time, conservatively delaying recognition on early-close days. Older CSVs use file modification time as an estimate, which copying or editing can change. The dashboard hides saved events whose observations cannot be confirmed and keeps original rank numbers.
+The price archive retains Yahoo sessions and completed Kraken daily rows. Market analysis uses bars closed by the start of collection. Crypto days end at the next UTC midnight. US stocks and the S&P 500 use 16:00 New York time, conservatively delaying recognition on early-close days. Older CSVs use file modification time as an estimate, which copying or editing can change. The dashboard hides saved events whose observations cannot be confirmed and keeps original rank numbers.
 
 **Scoring inputs can change.** An unfinished bar can postpone the event session or remove the third or seventh observation. Below three completed post-event observations, market reaction and alignment are unavailable. Available weights are renormalised. With three through six observations the reaction can be scored while the full window remains partial. Scores and ranks can therefore change on rebuild without a formula change.
 
