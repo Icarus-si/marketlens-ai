@@ -18,7 +18,7 @@ MarketLens AI is a local, retrospective financial research platform that combine
 
 ## Dashboard Preview
 
-These six screenshots show the **14 December 2026 development snapshot** of MarketLens AI V1.0.
+This **15 December 2026 offline dashboard demonstration** shows six MarketLens AI V1.0 pages using saved datasets with live updates disabled.
 
 ### Market Overview
 
