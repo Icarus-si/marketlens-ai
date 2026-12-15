@@ -38,6 +38,28 @@ def articles():
 
 
 class MarketWindows(unittest.TestCase):
+    def test_offline_update_controls(self):
+        from streamlit.testing.v1 import AppTest
+
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ):
+            os.environ.pop("MARKETLENS_KRAKEN_ENABLED", None)
+            app = Path(folder) / "dashboard" / "app.py"
+            app.parent.mkdir()
+            shutil.copyfile(Path(__file__).resolve().parents[1] / "dashboard" / "app.py", app)
+            ui = AppTest.from_file(str(app), default_timeout=20).run()
+            self.assertFalse(ui.exception)
+            self.assertTrue(any("Live updates unavailable" in m.value for m in ui.sidebar.info))
+            self.assertTrue(next(b for b in ui.button if b.label.startswith("Run full")).disabled)
+            self.assertFalse(next(b for b in ui.button if b.label.startswith("Reload saved")).disabled)
+            ui.session_state["last_pipeline_result"] = dict(returncode=1, output="Stage 3 failed", finished="test")
+            ui.radio(key="workspace").set_value("System Health").run()
+            self.assertFalse(ui.exception)
+            self.assertTrue(any("published only after" in m.value for m in ui.error))
+            self.assertFalse(any("partially updated" in m.value for m in [*ui.error, *ui.warning]))
+            os.environ["MARKETLENS_KRAKEN_ENABLED"] = "1"
+            ui.run()
+            self.assertFalse(next(b for b in ui.button if b.label.startswith("Run full")).disabled)
+
     def test_capture_time_controls_reaction_and_alignment_inputs(self):
         import event_impact_engine as impact
         import event_intelligence_ranking as ranking

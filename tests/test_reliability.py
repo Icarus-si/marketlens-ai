@@ -72,6 +72,8 @@ class Reliability(unittest.TestCase):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.enterContext(redirect_stdout(io.StringIO()))
         self.enterContext(patch.dict(os.environ))
+        # Exercise the mocked pipeline stages with the provider gate open.
+        os.environ["MARKETLENS_KRAKEN_ENABLED"] = "1"
         os.environ.pop("MARKETLENS_PREVIOUS_DIR", None)
         self.enterContext(patch.object(pipeline, "DATA_DIR", self.root))
         self.raw = self.root / "news_raw.csv"
@@ -160,6 +162,20 @@ class Reliability(unittest.TestCase):
                 with self.assertRaises(RuntimeError):
                     price_scraper.fetch_prices()
             self.assertEqual(path.read_bytes(), b"original")
+
+    def test_provider_preflight_preserves_saved_run(self):
+        status = self.root / "pipeline_status.json"
+        status.write_text('{"status":"success"}')
+        with patch.object(pipeline.subprocess, "run") as launch:
+            for value in (None, "0", "true"):
+                if value is None:
+                    os.environ.pop("MARKETLENS_KRAKEN_ENABLED", None)
+                else:
+                    os.environ["MARKETLENS_KRAKEN_ENABLED"] = value
+                self.assertEqual(pipeline.main(), 2)
+            launch.assert_not_called()
+        self.assertFalse((self.root / "runs").exists())
+        self.assertEqual(self.status(), {"status": "success"})
 
     def test_market_integrity(self):
         frame = prices()

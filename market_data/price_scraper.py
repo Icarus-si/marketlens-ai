@@ -2,7 +2,6 @@
 """Download daily stock, cryptocurrency and benchmark market data."""
 
 from pathlib import Path
-import os
 import sys
 
 if __package__ in (None, ""):
@@ -10,6 +9,7 @@ if __package__ in (None, ""):
 
 from config import DATA_DIR
 from market_data import kraken
+from market_data.providers import live_update_blocker
 from pipeline_io import CRYPTO
 from pipeline_io import write_csv
 import pandas as pd
@@ -55,8 +55,8 @@ def download_ticker(asset, ticker, period, interval, data_type, collection_start
     try:
 
         if asset in CRYPTO:
-            if os.getenv("MARKETLENS_KRAKEN_ENABLED") != "1":
-                raise RuntimeError("Kraken disabled pending data usage approval")
+            if blocker := live_update_blocker():
+                raise RuntimeError(blocker)
             if (period, interval) != ("1y", "1d"):
                 raise ValueError("Kraken requires a one-year daily window")
             data = kraken.download_daily(asset, collection_started)

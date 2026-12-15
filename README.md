@@ -102,7 +102,7 @@ Kraken volume counts base coins traded on the specific USD pair. Changes in this
 
 ### Collection permissions
 
-Keep raw files and reports private. Do not run the pipeline or its dashboard button pending clearance. The Kraken switch remains unset. It prevents a successful market refresh but does not block earlier network requests.
+Keep raw files and reports private. Leave the Kraken switch unset pending clearance. The dashboard disables live updates while keeping offline navigation and reload available. The command-line pipeline exits with code 2 before starting any stage when the switch is missing or differs from `1`. Existing interrupted-run recovery still runs under the pipeline lock. A blocked request creates no new run.
 
 For Australian users, [Yahoo terms](https://legal.yahoo.com/au/en/yahoo/terms/otos/index.html) require express prior permission for automated collection for any purpose. [Kraken terms, section 9](https://www.kraken.com/au/legal/global-terms) restrict automated extraction and require written consent for third-party applications interacting with covered content. The [API guidance](https://docs-legacy.kraken.com/api/docs/guides/global-intro/) does not establish an educational exemption for this workflow. Confirm automated access, retention and processing before activation. Review display rights separately before sharing screenshots or outputs.
 
@@ -141,15 +141,21 @@ The optional `requirements-lock.txt` records the development environment's insta
 
 The nine production stages use public feeds and do not load `.env`. See `config.py` for asset aliases. Never commit real credentials.
 
-Generate the local datasets when the provider has complete historical coverage. See the [open data issue](#release-verification) before running the pipeline.
+### Provider activation
+
+First confirm [collection permissions](#collection-permissions) for both Yahoo Finance and Kraken, including local retention and processing. The switch records operator intent and cannot grant permission. After clearance, stop any running dashboard and set the variable in the same PowerShell session that launches the application. Choose one entry point.
 
 ```powershell
-# Pending provider permissions only. Live refresh is disabled.
+$env:MARKETLENS_KRAKEN_ENABLED = "1"
+streamlit run dashboard/app.py
+# Alternatively, run the pipeline directly from this shell
+# python update_pipeline.py
 ```
 
-Launch the dashboard:
+To return to offline mode, stop Streamlit, clear the session variable and restart the dashboard. A stage or validation failure before publication leaves the saved datasets unchanged.
 
 ```powershell
+Remove-Item Env:MARKETLENS_KRAKEN_ENABLED -ErrorAction SilentlyContinue
 streamlit run dashboard/app.py
 ```
 

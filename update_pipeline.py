@@ -11,6 +11,7 @@ from datetime import datetime
 from pathlib import Path
 from uuid import uuid4
 
+from market_data.providers import live_update_blocker
 from pipeline_io import SCHEMAS, copy_atomic, keys, read_checked, require, save_json
 
 
@@ -155,6 +156,9 @@ def now():
 
 def execute(root):
     recover(root)
+    if blocker := live_update_blocker():
+        print(blocker, flush=True)
+        return 2
     run_id = uuid4().hex
     run = root / "runs" / run_id
     stage = run / "stage"
@@ -203,13 +207,13 @@ def execute(root):
         record(root, state)
         raise
     print(f"All stages completed successfully. Run {run_id}", flush=True)
+    return 0
 
 
 def main():
     try:
         with pipeline_lock(DATA_DIR):
-            execute(DATA_DIR)
-        return 0
+            return execute(DATA_DIR)
     except Exception as exc:
         print(f"Pipeline failed: {exc}", flush=True)
         return 1

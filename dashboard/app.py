@@ -13,6 +13,7 @@ import streamlit as st
 ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
+from market_data.providers import live_update_blocker
 from market_windows import completed_prices, evidence_for_event, verified_windows
 
 DATA_DIR = ROOT / "data"
@@ -2113,7 +2114,7 @@ def system_health():
     if result:
         st.write("Last dashboard-triggered update:",result["finished"])
         if result["returncode"]==0: st.success("Pipeline exited successfully.")
-        else: st.error(f"Pipeline failed (exit {result['returncode']}). Some datasets may be partially updated.")
+        else: st.error(f"Pipeline failed (exit {result['returncode']}). Staged results are published only after all stages and validation pass. Check the run log below.")
         with st.expander("Pipeline output",expanded=result["returncode"]!=0):
             st.code((result.get("output") or "No output captured.")[-24000:])
             st.download_button("Download full pipeline log",result.get("output") or "",file_name="pipeline_log.txt")
@@ -2189,7 +2190,10 @@ def update_controls():
         if st.button("Reload saved datasets",use_container_width=True):
             st.cache_data.clear()
             st.rerun()
-        if st.button("Run full 9-stage pipeline",use_container_width=True,type="primary"):
+        blocker=live_update_blocker()
+        if blocker:
+            st.info(blocker)
+        if st.button("Run full 9-stage pipeline",use_container_width=True,type="primary",disabled=bool(blocker)) and not blocker:
             script=ROOT/"update_pipeline.py"
             if not script.exists():
                 st.error("update_pipeline.py not found.")
@@ -2215,7 +2219,7 @@ page=update_controls()
 st.caption("MARKETLENS AI  /  FINANCIAL INTELLIGENCE WORKSPACE")
 st.title(page)
 if page!="System Health" and st.session_state.get("last_pipeline_result",{}).get("returncode",0)!=0:
-    st.warning("The last pipeline run failed. Some data may be stale or partially updated. Inspect System Health.")
+    st.warning("The last pipeline run failed. Saved data may be out of date. See System Health for details.")
 PAGERS={"Market Overview":overview,"Event Intelligence":event_intelligence,"Narrative Radar":narrative_radar,"Asset Explorer":asset_explorer,"Data Quality":data_quality,"System Health":system_health,"Methodology":methodology}
 PAGERS[page]()
 st.divider()
